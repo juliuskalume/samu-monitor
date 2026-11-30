@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
 """Samsun Üniversitesi duyuru izleyici -> Telegram.
 
-Transport order: direct -> proxy (if set) -> Cloudflare Worker relay -> Scrapling.
-
-The relay is the primary path on GitHub Actions. Datacenter IPs are blocked
-by Cloudflare at the network layer, so pure-HTTP tricks cannot succeed; only
-a request originating from an IP Cloudflare trusts (Worker egress or a
-residential proxy) will get through.
+Transport order: direct -> proxy (if set) -> Scrapling.
+Scrapling uses a stealth browser to bypass Cloudflare.
 """
 
 import html
@@ -16,7 +12,7 @@ import re
 import sys
 import time
 import traceback
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests as creq
@@ -30,8 +26,6 @@ STATE_FILE = "seen_links.json"
 API = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
 PROXY_URL = os.environ.get("PROXY_URL") or None
-RELAY_URL = os.environ.get("RELAY_URL") or None
-RELAY_SECRET = os.environ.get("RELAY_SECRET") or None
 
 URLS = {
     "Yazılım Müh. Duyurular": "https://yazilimmuhendisligi.samsun.edu.tr/k/duyurular/",
@@ -58,7 +52,6 @@ MAX_SEEN = 5000
 MIN_TITLE = 15
 
 DIRECT_DEAD = set()   # hosts that 403'd direct; skip for the rest of the run
-RELAY_DEAD = False    # relay failed hard (missing config / 5xx)
 
 
 # ---------------------------------------------------------------- helpers
@@ -127,34 +120,8 @@ def _via_proxy(url):
     raise last_exc or RuntimeError("proxy: all impersonations returned 403")
 
 
-def _via_relay(url):
-    global RELAY_DEAD
-    if RELAY_DEAD:
-        raise RuntimeError("relay disabled for this run")
-    if not RELAY_URL or not RELAY_SECRET:
-        RELAY_DEAD = True
-        raise RuntimeError("relay not configured (RELAY_URL / RELAY_SECRET)")
-
-    endpoint = f"{RELAY_URL.rstrip('/')}/?url={quote(url, safe='')}"
-    r = creq.get(
-        endpoint,
-        headers={"x-relay-secret": RELAY_SECRET, **HEADERS},
-        timeout=35,
-    )
-
-    # The Worker tells us when upstream was a Cloudflare challenge page.
-    if r.headers.get("x-relay-challenge") == "1":
-        raise RuntimeError("relay: upstream returned Cloudflare challenge")
-
-    if r.status_code >= 500:
-        RELAY_DEAD = True
-        raise RuntimeError(f"relay: HTTP {r.status_code} (relay unhealthy)")
-
-    return r.status_code, r.text
-
-
 def _via_scrapling(url):
-    """Last-resort browser fallback. Heavier (~200MB download on first use)."""
+    """Stealth browser fallback that bypasses Cloudflare."""
     try:
         from scrapling.fetchers import StealthyFetcher
     except ImportError as e:
@@ -179,7 +146,6 @@ def transports():
     chain = [("direct", _direct)]
     if PROXY_URL:
         chain.append(("proxy", _via_proxy))
-    chain.append(("relay", _via_relay))
     chain.append(("scrapling", _via_scrapling))
     return chain
 
@@ -309,22 +275,6 @@ def _debug_dump(name, text):
     print(f"  [{name}] sample: {sample!r}")
 
 
-def _preflight_relay():
-    if not RELAY_URL or not RELAY_SECRET:
-        print("relay: not configured (RELAY_URL / RELAY_SECRET missing)")
-        return
-    try:
-        r = creq.get(
-            f"{RELAY_URL.rstrip('/')}/?url={quote(next(iter(URLS.values())), safe='')}",
-            headers={"x-relay-secret": RELAY_SECRET, **HEADERS},
-            timeout=20,
-        )
-        marker = r.headers.get("x-relay-challenge", "?")
-        print(f"relay: HTTP {r.status_code}, {len(r.text)} bytes, challenge={marker}")
-    except Exception as e:
-        print(f"relay: {type(e).__name__}: {e}")
-
-
 def fetch_announcements(page_url):
     last = "n/a"
     for name, fn in transports():
@@ -369,8 +319,6 @@ def main():
     warmed = bool(state and state["warmed"])
     was_blocked = bool(state and state["blocked"])
     seen = set(state["links"]) if state else set()
-
-    _preflight_relay()
 
     alerts, failures = 0, 0
 
