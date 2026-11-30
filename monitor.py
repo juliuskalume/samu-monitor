@@ -33,6 +33,17 @@ HEADERS = {
     "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
+# Rotate Chrome fingerprints. Cloudflare updates its allowlist frequently,
+# so a single version is fragile. First one that returns non-403 wins.
+IMPERSONATE_POOL = ["chrome136", "chrome133a", "chrome131", "chrome124"]
+
+# Fill some TLS gaps curl_cffi leaves by default.
+EXTRA_FP = {
+    "tls_permute_extensions": True,
+    "tls_grease": True,
+    "tls_cert_compression": "brotli",
+}
+
 MAX_SEEN = 5000
 JINA = "https://r.jina.ai/"
 MIN_TITLE = 15
@@ -46,29 +57,91 @@ def _direct(url):
     host = urlparse(url).netloc
     if host in DIRECT_DEAD:
         raise RuntimeError("direct disabled for host")
-    r = creq.get(url, impersonate="chrome", timeout=30, headers=HEADERS)
-    if r.status_code == 403:
-        DIRECT_DEAD.add(host)
-    return r.status_code, r.text
+
+    last_exc = None
+    for imp in IMPERSONATE_POOL:
+        try:
+            r = creq.get(
+                url,
+                impersonate=imp,
+                timeout=30,
+                headers=HEADERS,
+                extra_fp=EXTRA_FP,
+            )
+            if r.status_code == 403:
+                continue
+            return r.status_code, r.text
+        except Exception as e:
+            last_exc = e
+            continue
+
+    DIRECT_DEAD.add(host)
+    raise last_exc or RuntimeError("all impersonations returned 403")
 
 
 def _via_proxy(url):
     proxies = {"https": PROXY_URL, "http": PROXY_URL}
-    r = creq.get(url, impersonate="chrome", timeout=35, headers=HEADERS,
-                 proxies=proxies)
-    return r.status_code, r.text
+    last_exc = None
+    for imp in IMPERSONATE_POOL:
+        try:
+            r = creq.get(
+                url,
+                impersonate=imp,
+                timeout=35,
+                headers=HEADERS,
+                proxies=proxies,
+                extra_fp=EXTRA_FP,
+            )
+            if r.status_code == 403:
+                continue
+            return r.status_code, r.text
+        except Exception as e:
+            last_exc = e
+            continue
+    raise last_exc or RuntimeError("proxy: all impersonations returned 403")
+
+
+def _via_playwright(url):
+    # Last-resort: real headless Chromium renders JS and passes most bot checks.
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        try:
+            ctx = browser.new_context(
+                user_agent=(
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/131.0.0.0 Safari/537.36"
+                ),
+                locale="tr-TR",
+                viewport={"width": 1366, "height": 900},
+            )
+            page = ctx.new_page()
+            resp = page.goto(url, wait_until="networkidle", timeout=45000)
+            status = resp.status if resp else 0
+            html_text = page.content()
+            return status, html_text
+        finally:
+            browser.close()
 
 
 def _via_jina(url):
-    r = creq.get(JINA + url, impersonate="chrome", timeout=45,
-                 headers={"X-Return-Format": "html", "x-respond-with": "html"})
+    r = creq.get(
+        JINA + url,
+        impersonate="chrome",
+        timeout=45,
+        headers={"X-Return-Format": "html", "x-respond-with": "html"},
+    )
     return r.status_code, r.text
 
 
 def transports():
+    # Order matters: cheapest / most reliable first.
     chain = [("direct", _direct)]
     if PROXY_URL:
         chain.append(("proxy", _via_proxy))
+    chain.append(("playwright", _via_playwright))
     chain.append(("jina", _via_jina))
     return chain
 
@@ -112,9 +185,11 @@ def parse_html(text, page_url):
     out, seen = [], set()
 
     candidates = []
-    for sel in ("article.box .head > a[href]",
-                ".widget .box .title a[href]",
-                "article a[href]"):
+    for sel in (
+        "article.box .head > a[href]",
+        ".widget .box .title a[href]",
+        "article a[href]",
+    ):
         candidates.extend(soup.select(sel))
     if not candidates:
         candidates = soup.find_all("a", href=True)
@@ -186,13 +261,22 @@ def save_state(seen, warmed, blocked):
 
 # ---------------------------------------------------------------- scraping
 
+def _debug_dump(name, text):
+    """Dump a small sample so CI logs reveal what the transport actually sent."""
+    try:
+        sample = text[:800].replace("\n", " ")
+    except Exception:
+        sample = "<unprintable>"
+    print(f"  [{name}] sample: {sample!r}")
+
+
 def fetch_announcements(page_url):
     last = "n/a"
     for name, fn in transports():
         try:
             status, text = fn(page_url)
         except Exception as e:
-            last = f"{name}: {type(e).__name__}"
+            last = f"{name}: {type(e).__name__}: {e}"
             print(f"  {last}")
             continue
         if status != 200:
@@ -203,6 +287,8 @@ def fetch_announcements(page_url):
         print(f"  {name}: HTTP 200, {len(text)} bytes, {len(items)} items")
         if items:
             return items
+        # 200 but nothing parsed — dump a sample to see why.
+        _debug_dump(name, text)
         last = f"{name}: 200 but 0 items"
     raise RuntimeError(f"all transports failed ({last})")
 
