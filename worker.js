@@ -1,4 +1,4 @@
-﻿const ALLOWED_HOSTS = new Set([
+const ALLOWED_HOSTS = new Set([
   "yazilimmuhendisligi.samsun.edu.tr",
   "mf.samsun.edu.tr",
   "samsun.edu.tr",
