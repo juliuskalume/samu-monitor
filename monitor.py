@@ -4,6 +4,7 @@
 import html
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -33,26 +34,28 @@ HEADERS = {
 }
 
 MAX_SEEN = 5000
-MIN_HTML = 2000
 JINA = "https://r.jina.ai/"
+MIN_TITLE = 15
+
+DIRECT_DEAD = set()  # hosts that 403'd direct; skip for the rest of the run
 
 
 # ---------------------------------------------------------------- transport
 
-def _proxies():
-    if not PROXY_URL:
-        return None
-    return {"https": PROXY_URL, "http": PROXY_URL}
-
-
 def _direct(url):
+    host = urlparse(url).netloc
+    if host in DIRECT_DEAD:
+        raise RuntimeError("direct disabled for host")
     r = creq.get(url, impersonate="chrome", timeout=30, headers=HEADERS)
+    if r.status_code == 403:
+        DIRECT_DEAD.add(host)
     return r.status_code, r.text
 
 
 def _via_proxy(url):
+    proxies = {"https": PROXY_URL, "http": PROXY_URL}
     r = creq.get(url, impersonate="chrome", timeout=35, headers=HEADERS,
-                 proxies=_proxies())
+                 proxies=proxies)
     return r.status_code, r.text
 
 
@@ -62,28 +65,79 @@ def _via_jina(url):
     return r.status_code, r.text
 
 
-def get_html(url):
-    """Try transports until one returns real HTML (not a challenge page)."""
+def transports():
     chain = [("direct", _direct)]
     if PROXY_URL:
         chain.append(("proxy", _via_proxy))
     chain.append(("jina", _via_jina))
+    return chain
 
-    last = "n/a"
-    for name, fn in chain:
-        try:
-            status, text = fn(url)
-        except Exception as e:
-            last = f"{name}: {type(e).__name__}"
-            print(f"  {last}")
+
+# ---------------------------------------------------------------- parsing
+
+def _slug_ok(link, page_url):
+    p = urlparse(link)
+    if p.netloc != urlparse(page_url).netloc:
+        return False
+    if "/k/" in p.path or "/page/" in p.path:
+        return False
+    slug = p.path.strip("/")
+    return bool(slug) and "-" in slug and "/" not in slug
+
+
+def _clean(title):
+    title = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", title)
+    return re.sub(r"\s+", " ", title).strip()
+
+
+def parse_markdown(text, page_url):
+    out, seen = [], set()
+    for m in re.finditer(r"\]\((https://[^)\s]+)\)", text):
+        link = m.group(1).split("#")[0]
+        if not _slug_ok(link, page_url) or link in seen:
             continue
-        if status == 200 and len(text) >= MIN_HTML and "<article" in text:
-            print(f"  ok via {name} ({len(text)} bytes)")
-            return text
-        last = f"{name}: HTTP {status}, {len(text)} bytes"
-        print(f"  {last}")
+        start = text.rfind("\n", 0, m.start()) + 1
+        seg = text[start:m.start()]
+        titles = re.findall(r"\[([^\[\]]+)\]", seg)
+        title = _clean(titles[-1]) if titles else ""
+        if len(title) < MIN_TITLE:
+            continue
+        seen.add(link)
+        out.append((title, link))
+    return out
 
-    raise RuntimeError(f"all transports failed ({last})")
+
+def parse_html(text, page_url):
+    soup = BeautifulSoup(text, "html.parser")
+    out, seen = [], set()
+
+    candidates = []
+    for sel in ("article.box .head > a[href]",
+                ".widget .box .title a[href]",
+                "article a[href]"):
+        candidates.extend(soup.select(sel))
+    if not candidates:
+        candidates = soup.find_all("a", href=True)
+
+    for a in candidates:
+        title = _clean(a.get_text(" ", strip=True))
+        link = urljoin(page_url, a["href"].strip()).split("#")[0]
+        if len(title) < MIN_TITLE or not _slug_ok(link, page_url) or link in seen:
+            continue
+        seen.add(link)
+        out.append((title, link))
+    return out
+
+
+def parse_items(text, page_url):
+    if "](http" in text and "<a " not in text[:5000].lower():
+        items = parse_markdown(text, page_url)
+        if items:
+            return items
+    items = parse_html(text, page_url)
+    if items:
+        return items
+    return parse_markdown(text, page_url)
 
 
 # ---------------------------------------------------------------- telegram
@@ -109,7 +163,7 @@ def load_state():
         return None
     with open(STATE_FILE, "r", encoding="utf-8") as f:
         data = json.load(f)
-    if isinstance(data, list):  # legacy format
+    if isinstance(data, list):
         return {"warmed": True, "blocked": False, "links": data}
     return {
         "warmed": data.get("warmed", True),
@@ -133,26 +187,24 @@ def save_state(seen, warmed, blocked):
 # ---------------------------------------------------------------- scraping
 
 def fetch_announcements(page_url):
-    soup = BeautifulSoup(get_html(page_url), "html.parser")
-    host = urlparse(page_url).netloc
-    items, seen_here = [], set()
-
-    for a in soup.select("article.box .head > a[href]"):
-        title = a.get_text(" ", strip=True)
-        link = urljoin(page_url, a["href"].strip()).split("#")[0]
-        if (
-            len(title) >= 10
-            and link.startswith("https://")
-            and urlparse(link).netloc == host
-            and "/k/" not in link
-            and "/page/" not in link
-            and link not in seen_here
-        ):
-            seen_here.add(link)
-            items.append((title, link))
-
-    print(f"[{page_url}] {len(items)} items")
-    return items
+    last = "n/a"
+    for name, fn in transports():
+        try:
+            status, text = fn(page_url)
+        except Exception as e:
+            last = f"{name}: {type(e).__name__}"
+            print(f"  {last}")
+            continue
+        if status != 200:
+            last = f"{name}: HTTP {status}"
+            print(f"  {last}")
+            continue
+        items = parse_items(text, page_url)
+        print(f"  {name}: HTTP 200, {len(text)} bytes, {len(items)} items")
+        if items:
+            return items
+        last = f"{name}: 200 but 0 items"
+    raise RuntimeError(f"all transports failed ({last})")
 
 
 def is_interesting(title):
@@ -173,6 +225,7 @@ def main():
     alerts, failures = 0, 0
 
     for site_name, url in URLS.items():
+        print(f"[{site_name}]")
         try:
             items = fetch_announcements(url)
         except Exception:
@@ -195,7 +248,7 @@ def main():
                 except Exception:
                     print(f"  send failed, retrying next run: {link}")
                     traceback.print_exc()
-                    continue  # stay unseen so it is retried
+                    continue
                 print(f"Sent: {title}")
                 alerts += 1
                 time.sleep(2)
