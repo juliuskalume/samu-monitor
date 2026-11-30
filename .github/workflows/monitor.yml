@@ -29,14 +29,17 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Install Playwright Chromium
-        run: playwright install chromium --with-deps
+      - name: Install Scrapling browsers (fallback only)
+        continue-on-error: true
+        run: scrapling install
 
       - name: Run monitor script
         env:
-          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
-          CHAT_ID: ${{ secrets.CHAT_ID }}
-          PROXY_URL: ${{ secrets.PROXY_URL }}
+          BOT_TOKEN:     ${{ secrets.BOT_TOKEN }}
+          CHAT_ID:       ${{ secrets.CHAT_ID }}
+          PROXY_URL:     ${{ secrets.PROXY_URL }}
+          RELAY_URL:     ${{ secrets.RELAY_URL }}
+          RELAY_SECRET:  ${{ secrets.RELAY_SECRET }}
         run: python monitor.py
 
       - name: Upload debug sample on failure
@@ -44,8 +47,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: monitor-debug
-          path: |
-            seen_links.json
+          path: seen_links.json
           if-no-files-found: ignore
 
       - name: Commit updated seen_links.json
