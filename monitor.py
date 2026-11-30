@@ -1,5 +1,6 @@
 import json
 import os
+import traceback
 from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 import requests
@@ -14,7 +15,6 @@ URLS = {
     "SAMÜ Genel Duyurular": "https://samsun.edu.tr",
 }
 
-# Leave empty [] to get ALL new announcements, or filter by keywords
 KEYWORDS = ["mazeret", "sınav", "sinav", "ara sınav", "yazılım"]
 
 HEADERS = {
@@ -23,7 +23,8 @@ HEADERS = {
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/128.0.0.0 Safari/537.36"
     ),
-    "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
 
@@ -35,7 +36,7 @@ def send_telegram(message):
         "parse_mode": "HTML",
         "disable_web_page_preview": True,
     }
-    resp = requests.post(url, json=payload, timeout=10)
+    resp = requests.post(url, json=payload, timeout=15)
     resp.raise_for_status()
 
 
@@ -52,17 +53,15 @@ def save_seen(seen_set):
 
 
 def fetch_announcements(base_url):
-    resp = requests.get(base_url, headers=HEADERS, timeout=20)
-    print(f"[{base_url}] HTTP Status: {resp.status_code}")
+    resp = requests.get(base_url, headers=HEADERS, timeout=25)
+    print(f"[{base_url}] HTTP Status: {resp.status_code} | Length: {len(resp.text)}")
     resp.raise_for_status()
 
     soup = BeautifulSoup(resp.text, "html.parser")
     items = []
     seen_in_page = set()
 
-    # Broadly scan main content links and filter out navigation/category links
-    container = soup.select_one("main, #content, .site-main, .content-area") or soup
-    for a in container.find_all("a", href=True):
+    for a in soup.find_all("a", href=True):
         title = a.get_text(" ", strip=True)
         link = urljoin(base_url, a["href"]).split("#")[0]
 
@@ -72,7 +71,7 @@ def fetch_announcements(base_url):
             and "samsun.edu.tr/" in link
             and "/k/" not in link
             and "/page/" not in link
-            and link != base_url
+            and link.rstrip("/") != base_url.rstrip("/")
             and link not in seen_in_page
         ):
             seen_in_page.add(link)
@@ -96,8 +95,9 @@ def main():
                             msg = f"📢 <b>{site_name}</b>\n{title}\n{link}"
                             send_telegram(msg)
                             print(f"Sent alert: {title}")
-        except Exception as e:
-            print(f"Error checking {site_name}: {e}")
+        except Exception:
+            print(f"Error checking {site_name}:")
+            traceback.print_exc()
 
     save_seen(seen)
     print(f"Total saved links in {STATE_FILE}: {len(seen)}")
