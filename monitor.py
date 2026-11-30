@@ -1,5 +1,6 @@
 import json
 import os
+from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 import requests
 
@@ -15,6 +16,15 @@ URLS = {
 
 # Leave empty [] to get ALL new announcements, or filter by keywords
 KEYWORDS = ["mazeret", "sınav", "sinav", "ara sınav", "yazılım"]
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/128.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8",
+}
 
 
 def send_telegram(message):
@@ -41,18 +51,34 @@ def save_seen(seen_set):
         json.dump(sorted(list(seen_set)), f, ensure_ascii=False, indent=2)
 
 
-def fetch_announcements(url):
-    headers = {"User-Agent": "Mozilla/5.0"}
-    resp = requests.get(url, headers=headers, timeout=15)
+def fetch_announcements(base_url):
+    resp = requests.get(base_url, headers=HEADERS, timeout=20)
+    print(f"[{base_url}] HTTP Status: {resp.status_code}")
     resp.raise_for_status()
-    soup = BeautifulSoup(resp.text, "html.parser")
 
+    soup = BeautifulSoup(resp.text, "html.parser")
     items = []
-    for a in soup.select("article a, .entry-title a, h2 a, h3 a"):
-        title = a.get_text(strip=True)
-        link = a.get("href")
-        if title and link and link.startswith("http"):
+    seen_in_page = set()
+
+    # Broadly scan main content links and filter out navigation/category links
+    container = soup.select_one("main, #content, .site-main, .content-area") or soup
+    for a in container.find_all("a", href=True):
+        title = a.get_text(" ", strip=True)
+        link = urljoin(base_url, a["href"]).split("#")[0]
+
+        if (
+            len(title) >= 12
+            and link.startswith("https://")
+            and "samsun.edu.tr/" in link
+            and "/k/" not in link
+            and "/page/" not in link
+            and link != base_url
+            and link not in seen_in_page
+        ):
+            seen_in_page.add(link)
             items.append((title, link))
+
+    print(f"[{base_url}] Found {len(items)} announcement links")
     return items
 
 
@@ -74,6 +100,7 @@ def main():
             print(f"Error checking {site_name}: {e}")
 
     save_seen(seen)
+    print(f"Total saved links in {STATE_FILE}: {len(seen)}")
 
 
 if __name__ == "__main__":
