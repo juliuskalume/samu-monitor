@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Samsun Üniversitesi duyuru izleyici -> Telegram."""
+"""Samsun Üniversitesi duyuru izleyici -> Telegram.
+
+Transport order: direct -> proxy (if set) -> Cloudflare Worker relay -> Scrapling.
+
+The relay is the primary path on GitHub Actions. Datacenter IPs are blocked
+by Cloudflare at the network layer, so pure-HTTP tricks cannot succeed; only
+a request originating from an IP Cloudflare trusts (Worker egress or a
+residential proxy) will get through.
+"""
 
 import html
 import json
@@ -8,16 +16,22 @@ import re
 import sys
 import time
 import traceback
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests as creq
 
+# ---------------------------------------------------------------- config
+
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 CHAT_ID = os.environ["CHAT_ID"]
+
 STATE_FILE = "seen_links.json"
-PROXY_URL = os.environ.get("PROXY_URL")  # optional
 API = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+
+PROXY_URL = os.environ.get("PROXY_URL") or None
+RELAY_URL = os.environ.get("RELAY_URL") or None
+RELAY_SECRET = os.environ.get("RELAY_SECRET") or None
 
 URLS = {
     "Yazılım Müh. Duyurular": "https://yazilimmuhendisligi.samsun.edu.tr/k/duyurular/",
@@ -33,11 +47,7 @@ HEADERS = {
     "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
-# Rotate Chrome fingerprints. Cloudflare updates its allowlist frequently,
-# so a single version is fragile. First one that returns non-403 wins.
 IMPERSONATE_POOL = ["chrome136", "chrome133a", "chrome131", "chrome124"]
-
-# Fill some TLS gaps curl_cffi leaves by default.
 EXTRA_FP = {
     "tls_permute_extensions": True,
     "tls_grease": True,
@@ -45,10 +55,25 @@ EXTRA_FP = {
 }
 
 MAX_SEEN = 5000
-JINA = "https://r.jina.ai/"
 MIN_TITLE = 15
 
-DIRECT_DEAD = set()  # hosts that 403'd direct; skip for the rest of the run
+DIRECT_DEAD = set()   # hosts that 403'd direct; skip for the rest of the run
+RELAY_DEAD = False    # relay failed hard (missing config / 5xx)
+
+
+# ---------------------------------------------------------------- helpers
+
+def _is_cloudflare_challenge(text: str) -> bool:
+    if not text:
+        return False
+    head = text[:3000].lower()
+    return (
+        "just a moment" in head
+        or "checking your browser" in head
+        or "cf_chl_opt" in head
+        or "cf-challenge" in head
+        or "<title>attention required" in head
+    )
 
 
 # ---------------------------------------------------------------- transport
@@ -73,13 +98,15 @@ def _direct(url):
             return r.status_code, r.text
         except Exception as e:
             last_exc = e
-            continue
 
     DIRECT_DEAD.add(host)
     raise last_exc or RuntimeError("all impersonations returned 403")
 
 
 def _via_proxy(url):
+    if not PROXY_URL:
+        raise RuntimeError("proxy not configured")
+
     proxies = {"https": PROXY_URL, "http": PROXY_URL}
     last_exc = None
     for imp in IMPERSONATE_POOL:
@@ -97,52 +124,63 @@ def _via_proxy(url):
             return r.status_code, r.text
         except Exception as e:
             last_exc = e
-            continue
     raise last_exc or RuntimeError("proxy: all impersonations returned 403")
 
 
-def _via_playwright(url):
-    # Last-resort: real headless Chromium renders JS and passes most bot checks.
-    from playwright.sync_api import sync_playwright
+def _via_relay(url):
+    global RELAY_DEAD
+    if RELAY_DEAD:
+        raise RuntimeError("relay disabled for this run")
+    if not RELAY_URL or not RELAY_SECRET:
+        RELAY_DEAD = True
+        raise RuntimeError("relay not configured (RELAY_URL / RELAY_SECRET)")
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        try:
-            ctx = browser.new_context(
-                user_agent=(
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/131.0.0.0 Safari/537.36"
-                ),
-                locale="tr-TR",
-                viewport={"width": 1366, "height": 900},
-            )
-            page = ctx.new_page()
-            resp = page.goto(url, wait_until="networkidle", timeout=45000)
-            status = resp.status if resp else 0
-            html_text = page.content()
-            return status, html_text
-        finally:
-            browser.close()
-
-
-def _via_jina(url):
+    endpoint = f"{RELAY_URL.rstrip('/')}/?url={quote(url, safe='')}"
     r = creq.get(
-        JINA + url,
-        impersonate="chrome",
-        timeout=45,
-        headers={"X-Return-Format": "html", "x-respond-with": "html"},
+        endpoint,
+        headers={"x-relay-secret": RELAY_SECRET, **HEADERS},
+        timeout=35,
     )
+
+    # The Worker tells us when upstream was a Cloudflare challenge page.
+    if r.headers.get("x-relay-challenge") == "1":
+        raise RuntimeError("relay: upstream returned Cloudflare challenge")
+
+    if r.status_code >= 500:
+        RELAY_DEAD = True
+        raise RuntimeError(f"relay: HTTP {r.status_code} (relay unhealthy)")
+
     return r.status_code, r.text
 
 
+def _via_scrapling(url):
+    """Last-resort browser fallback. Heavier (~200MB download on first use)."""
+    try:
+        from scrapling.fetchers import StealthyFetcher
+    except ImportError as e:
+        raise RuntimeError(f"scrapling not installed: {e}") from e
+
+    try:
+        page = StealthyFetcher.fetch(
+            url,
+            solve_cloudflare=True,
+            network_idle=True,
+            timeout=90_000,
+            headless=True,
+        )
+    except Exception as e:
+        raise RuntimeError(f"scrapling fetch: {type(e).__name__}: {e}") from e
+
+    html_content = getattr(page, "html_content", None) or str(page)
+    return 200, html_content
+
+
 def transports():
-    # Order matters: cheapest / most reliable first.
     chain = [("direct", _direct)]
     if PROXY_URL:
         chain.append(("proxy", _via_proxy))
-    chain.append(("playwright", _via_playwright))
-    chain.append(("jina", _via_jina))
+    chain.append(("relay", _via_relay))
+    chain.append(("scrapling", _via_scrapling))
     return chain
 
 
@@ -152,7 +190,7 @@ def _slug_ok(link, page_url):
     p = urlparse(link)
     if p.netloc != urlparse(page_url).netloc:
         return False
-    if "/k/" in p.path or "/page/" in p.path:
+    if "/k/" in p.path or "/page/" in p.path or "/tag/" in p.path:
         return False
     slug = p.path.strip("/")
     return bool(slug) and "-" in slug and "/" not in slug
@@ -188,6 +226,8 @@ def parse_html(text, page_url):
     for sel in (
         "article.box .head > a[href]",
         ".widget .box .title a[href]",
+        "article h2 a[href]",
+        "article h3 a[href]",
         "article a[href]",
     ):
         candidates.extend(soup.select(sel))
@@ -262,12 +302,27 @@ def save_state(seen, warmed, blocked):
 # ---------------------------------------------------------------- scraping
 
 def _debug_dump(name, text):
-    """Dump a small sample so CI logs reveal what the transport actually sent."""
     try:
         sample = text[:800].replace("\n", " ")
     except Exception:
         sample = "<unprintable>"
     print(f"  [{name}] sample: {sample!r}")
+
+
+def _preflight_relay():
+    if not RELAY_URL or not RELAY_SECRET:
+        print("relay: not configured (RELAY_URL / RELAY_SECRET missing)")
+        return
+    try:
+        r = creq.get(
+            f"{RELAY_URL.rstrip('/')}/?url={quote(next(iter(URLS.values())), safe='')}",
+            headers={"x-relay-secret": RELAY_SECRET, **HEADERS},
+            timeout=20,
+        )
+        marker = r.headers.get("x-relay-challenge", "?")
+        print(f"relay: HTTP {r.status_code}, {len(r.text)} bytes, challenge={marker}")
+    except Exception as e:
+        print(f"relay: {type(e).__name__}: {e}")
 
 
 def fetch_announcements(page_url):
@@ -279,15 +334,22 @@ def fetch_announcements(page_url):
             last = f"{name}: {type(e).__name__}: {e}"
             print(f"  {last}")
             continue
+
         if status != 200:
             last = f"{name}: HTTP {status}"
             print(f"  {last}")
             continue
+
+        if _is_cloudflare_challenge(text):
+            last = f"{name}: cloudflare challenge page"
+            print(f"  {last}")
+            continue
+
         items = parse_items(text, page_url)
         print(f"  {name}: HTTP 200, {len(text)} bytes, {len(items)} items")
         if items:
             return items
-        # 200 but nothing parsed — dump a sample to see why.
+
         _debug_dump(name, text)
         last = f"{name}: 200 but 0 items"
     raise RuntimeError(f"all transports failed ({last})")
@@ -307,6 +369,8 @@ def main():
     warmed = bool(state and state["warmed"])
     was_blocked = bool(state and state["blocked"])
     seen = set(state["links"]) if state else set()
+
+    _preflight_relay()
 
     alerts, failures = 0, 0
 
