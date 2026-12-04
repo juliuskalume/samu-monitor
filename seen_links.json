@@ -1,6 +1,6 @@
 {
   "warmed": true,
-  "blocked": true,
+  "blocked": false,
   "links": [
     "https://mf.samsun.edu.tr/2025-2026-bahar-donemi-ara-sinav-takvimi/",
     "https://mf.samsun.edu.tr/2025-2026-guz-donemi-final-sinavi-takvimi/",
@@ -50,6 +50,7 @@
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-yaz-donemi-stajlari-staj-defteri-teslim-duyurusu/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-yaz-staji-sunumlari/",
     "https://yazilimmuhendisligi.samsun.edu.tr/milli-yetkinlik-hamlesi-ogrenci-toplulugu/",
-    "https://yazilimmuhendisligi.samsun.edu.tr/ogrenci-senatosu-temsilci-secimleri-ve-temsilci-belirleme-surecleri/"
+    "https://yazilimmuhendisligi.samsun.edu.tr/ogrenci-senatosu-temsilci-secimleri-ve-temsilci-belirleme-surecleri/",
+    "https://yazilimmuhendisligi.samsun.edu.tr/yazilim-muhendisligi-bolumu-ogrenci-temsilcisi-secimi/"
   ]
 }
