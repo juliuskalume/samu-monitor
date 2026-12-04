@@ -1,6 +1,6 @@
 {
   "warmed": true,
-  "blocked": true,
+  "blocked": false,
   "links": [
     "https://mf.samsun.edu.tr/2025-2026-bahar-donemi-ara-sinav-takvimi/",
     "https://mf.samsun.edu.tr/2025-2026-guz-donemi-final-sinavi-takvimi/",
@@ -41,6 +41,7 @@
     "https://yazilimmuhendisligi.samsun.edu.tr/2025-2026-egitim-ogretim-yili-bahar-donemi-yuksek-lisans-final-sinav-takvimi/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-2027-egitim-ogretim-yili-guz-donemi-isletmede-mesleki-egitim-basvurulari/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-2027-egitim-ogretim-yili-guz-donemi-lisans-ders-programi/",
+    "https://yazilimmuhendisligi.samsun.edu.tr/2026-2027-egitim-ogretim-yili-guz-donemi-mazeret-sinavi/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-2027-egitim-ogretim-yili-guz-donemi-yuksek-lisans-ara-sinav-takvimi/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-2027-egitim-ogretim-yili-guz-donemi-yuksek-lisans-ders-programi/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-2027-egitim-ogretim-yili-yemek-bursu-basvurusu/",
