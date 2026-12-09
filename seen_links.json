@@ -1,6 +1,6 @@
 {
   "warmed": true,
-  "blocked": true,
+  "blocked": false,
   "links": [
     "https://mf.samsun.edu.tr/2025-2026-bahar-donemi-ara-sinav-takvimi/",
     "https://mf.samsun.edu.tr/2025-2026-guz-donemi-final-sinavi-takvimi/",
@@ -27,6 +27,7 @@
     "https://samsun.edu.tr/ogrenci-senatosu-secim-sonuclari/",
     "https://samsun.edu.tr/ozdemir-bayraktar-milli-teknoloji-burs-programi-2/",
     "https://samsun.edu.tr/t3-fpv-akademi-samsun-universitesinde-7-bolgede-gorev-alacak-egitmenler-yetistirecek/",
+    "https://samsun.edu.tr/teknoloji-yarismalari-ar-ge-kampi/",
     "https://samsun.edu.tr/vefat-ve-taziye-122/",
     "https://samsun.edu.tr/vefat-ve-taziye-123/",
     "https://samsun.edu.tr/vefat-ve-taziye-124/",
