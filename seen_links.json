@@ -1,6 +1,6 @@
 {
   "warmed": true,
-  "blocked": true,
+  "blocked": false,
   "links": [
     "https://mf.samsun.edu.tr/2025-2026-bahar-donemi-ara-sinav-takvimi/",
     "https://mf.samsun.edu.tr/2025-2026-guz-donemi-final-sinavi-takvimi/",
@@ -18,6 +18,8 @@
     "https://mf.samsun.edu.tr/teknofest-2026-basvurulari/",
     "https://mf.samsun.edu.tr/universite-ogrencilerine-dabis-bilgilendirmesi/",
     "https://mf.samsun.edu.tr/yemek-bursu-basvurulari-hakkinda-duyuru/",
+    "https://samsun.edu.tr/202610-ogretim-uyesi-alim-ilani-17-aralik-2026-tarihli-ve-33463-sayili-resmi-gazete/",
+    "https://samsun.edu.tr/202611-ogretim-elemani-alim-ilani-17-aralik-2026-tarihli-ve-33463-sayili-resmi-gazete/",
     "https://samsun.edu.tr/20267-ogretim-elemani-alim-ilani-nihai-degerlendirme-sonuclari-11-eylul-2026-tarihli-ve-33367-sayili-resmi-gazete/",
     "https://samsun.edu.tr/20268-ogretim-uyesi-alim-ilani-3-ekim-2026-tarihli-ve-33389-sayili-resmi-gazete/",
     "https://samsun.edu.tr/20269-ogretim-uyesi-alim-ilani-5-kasim-2026-tarihli-ve-33421-sayili-resmi-gazete/",
@@ -48,6 +50,7 @@
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-2027-egitim-ogretim-yili-guz-donemi-yuksek-lisans-ders-programi/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-2027-egitim-ogretim-yili-yemek-bursu-basvurusu/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-2027-guz-donemi-ara-sinav-takvimi/",
+    "https://yazilimmuhendisligi.samsun.edu.tr/2026-2027-guz-donemi-butunleme-sinav-takvimi/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-2027-guz-donemi-final-sinav-takvimi/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-isletmede-mesleki-egitim-on-degerlendirme-sonuclari/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-yaz-donemi-stajlari-staj-defteri-teslim-duyurusu/",
