@@ -1,6 +1,6 @@
 {
   "warmed": true,
-  "blocked": true,
+  "blocked": false,
   "links": [
     "https://mf.samsun.edu.tr/2025-2026-bahar-donemi-ara-sinav-takvimi/",
     "https://mf.samsun.edu.tr/2025-2026-guz-donemi-final-sinavi-takvimi/",
@@ -53,6 +53,7 @@
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-2027-guz-donemi-ara-sinav-takvimi/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-2027-guz-donemi-butunleme-sinav-takvimi/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-2027-guz-donemi-final-sinav-takvimi/",
+    "https://yazilimmuhendisligi.samsun.edu.tr/2026-bitirme-projesi-sergisi/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-isletmede-mesleki-egitim-on-degerlendirme-sonuclari/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-yaz-donemi-stajlari-staj-defteri-teslim-duyurusu/",
     "https://yazilimmuhendisligi.samsun.edu.tr/2026-yaz-staji-sunumlari/",
